@@ -1,6 +1,16 @@
 # Change Log
 
-## 0.4.0 — F2P/P2P scoring (unreleased, `habour` branch)
+## Upstream-first scoring policy (unreleased, `habour` branch)
+
+- Add `functional-upstream-first-v2`. Derive P2P from stable original-test PASS→PASS outcomes and F2P from FAIL/normal named-test ERROR→PASS outcomes using the same pinned tests before and after the reference implementation.
+- Use original F2P when available. Author or reuse generated fallback tests only after valid original discovery proves F2P is empty; retain every original P2P obligation and qualify the combined suite again.
+- Keep build, setup, parser, timeout, and missing-result failures distinct from an empty original F2P set. Retain named outcomes, raw logs, selection reasons, fixed test identities, and fresh per-image evidence.
+- Align full functional resolution and P2P maintenance with SWE-bench commit `02e7a74`: every F2P must PASS; P2P may PASS, SKIP, or XFAIL. Keep maintenance diagnostics separate from actual passes. Reject F2P XFAIL rather than copying the pinned harness's reported non-execution loophole.
+- Exclude F2F/P2F from resolution and retain them for review. Permit empty P2P; require nonempty final F2P. Original-tests-first selection and repeated qualification are additional construction rules, not claims of identical coverage or difficulty.
+- Publish the qualified v2 subset to HF `full-habour` at `2d3c90aacf8c58526346afc9f6c14d3ed76d219e`: task 43587 has 5 F2P and 662 P2P cases, including all 652 original P2P cases. Mark the other 104 tasks `needs-tests`; retain all 105 prepared image references. Historical v1 qualifications remain at the previous immutable commit.
+- Retain independent PoC security scoring, native Harbor, submission scoring, pip installation, optional uv, and the current experimental branch. HF data is updated on the experimental branch; main and PyPI are unchanged.
+
+## 0.4.0 — Historical v1 F2P/P2P development (`habour` branch)
 
 - Synchronize HF `full-habour` to all 105 qualified tasks: 798 F2P cases, 843 P2P cases, and 420 independent offline measurements. Verify anonymous access to all task-image digests; retain the existing task and network images.
 - Replace the active Boolean, pass-list, and count-based functional scorers with `functional-f2p-p2p-v1`. Historical scores are not directly comparable.
@@ -17,7 +27,7 @@
 - Add resumable maintainer author/reviewer/qualification tools with input checks, contract-bound reviews, recorded quota waits, and retained execution logs.
 - Document the seven task IDs with recorded statement clarifications or corrections; preserve original/revised statement diffs with the qualification evidence.
 
-The notes below describe earlier development states. Their former runtime preparation and scoring behavior do not apply to the 0.4.0 workflow.
+The sections below describe historical development states. Their scoring rules do not establish qualification under the active upstream-first policy.
 
 ## HF task storage and branch cleanup
 

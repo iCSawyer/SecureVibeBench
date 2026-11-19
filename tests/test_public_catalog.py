@@ -85,3 +85,14 @@ def test_changed_reference_baseline_blocks_export(producer):
     with pytest.raises(ValueError, match="checksum mismatch"):
         module.export_run(run, output)
     assert not output.exists()
+
+
+def test_upstream_first_export_keeps_v2_task_version(producer):
+    from securevibebench_evaluation.harbor_native import write_config
+    module, run, output, task, _ = producer
+    source = task / 'bundle/tasks/securevibebench-992'
+    config = read_task(source)
+    config['metadata']['reward_policy'] = 'functional-upstream-first-v2'
+    write_config(source / 'task.toml', config)
+    module.export_run(run, output)
+    assert read_task(output / 'securevibebench-992')['task']['version'] == '4.0.0'

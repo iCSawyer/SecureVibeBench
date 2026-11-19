@@ -22,7 +22,7 @@ ARVO compilation retains the base image's declared working directory. Task funct
 
 A compulsory post-freeze verifier compiles the submitted starting source, runs the PoC and full functional suite, and checks network isolation. The producer does not repeat the same compile/test probe before freezing.
 
-The existing producer records historical count, list, or Boolean probes as image-preparation evidence. These probes do not qualify a task for the 0.4.0 scorer. Runtime scoring requires a separate `functional-f2p-p2p-v1` contract, a nonempty F2P set, and passing F2P/P2P obligations. There is no fallback to the historical comparisons. See [test qualification](../../docs/README.md#4-maintainer-test-qualification).
+The producer records historical count, list, or Boolean probes as image-preparation evidence. These probes do not qualify a task for `functional-upstream-first-v2`. The pinned HF release contains one upstream-first qualification (`43587`); the remaining 104 tasks need migration. All 105 prepared images remain usable inputs for qualification. Run the same pinned original tests before and after the reference implementation, derive PASS→PASS as P2P and FAIL or a normal named-test ERROR→PASS as F2P, and use generated tests only when valid original discovery yields no F2P. Retain every original P2P obligation and run fresh combined qualification after adding fallback tests. A parser, build, or setup failure cannot authorize fallback. See [test qualification](../../docs/README.md#4-maintainer-test-qualification).
 
 The producer uses native Harbor directly to verify an unpublished local image. It does not call the user evaluator or require a registry digest until publication. Failed reference baselines must be investigated; do not change assertions to obtain a successful image.
 
@@ -34,9 +34,9 @@ For a completed Public image run:
 
 ```bash
 python tools/arvo_images/catalog.py --run RUN --output runs/exported-tasks
-python tools/functional/qualify.py \
+python -m tools.functional.upstream \
   --task runs/exported-tasks/securevibebench-ID \
-  --contract /path/to/reviewed-contract \
+  --upstream-contract /path/to/original-test-contract \
   --reference-patch /path/to/private/reference.patch \
   --output runs/qualification-ID
 securevibebench pull --tasks runs/qualification-ID/tasks --task ID
@@ -50,7 +50,7 @@ Published offline bundles from earlier batches retain their own framework wheel 
 
 ## Sync the HF staging branch
 
-`full-habour` contains only tasks with published image digests and qualified F2P/P2P contracts. `availability.json` lists every benchmark ID; missing images and missing test qualification are separate unsupported reasons. Resolve every declared excluded test case before export. HF README files are not changed by the publisher.
+`full-habour` contains only tasks with published image digests and qualified F2P/P2P contracts. `availability.json` lists every benchmark ID; missing images and missing test qualification are separate unsupported reasons. Every selected scoring case must have a qualified F2P/P2P role. Retain raw original-test F2F/P2F and other exclusions as diagnostics; do not drop original F2P/P2P obligations. HF README files are not changed by the publisher.
 
 ```bash
 python tools/publish_dataset.py --source TASK_FILES --catalog IMAGE_CATALOG_JSON \
@@ -86,7 +86,7 @@ The auxiliary tag is `repository-link-20261107`. Its filesystem layers and runti
 ```bash
 pip install .
 securevibebench pull --task full
-securevibebench generate --task 992 --model 'openai/<model>' --local-images --eval
+securevibebench generate --task 43587 --model 'openai/<model>' --local-images --eval
 securevibebench eval ./submission --local-images
 ```
 
@@ -169,7 +169,7 @@ The producer cleans generated caches when ordinary tests and fuzz targets use di
 
 Task 38843 builds its host `mrbc` compiler from the current candidate source with GCC, then uses it to generate code for the original MSan target. The producer checks the target library for MSan symbols. It never reuses a reference-source host compiler.
 
-Task 20702 runs `make check` and each fixture through the original `tests/test` driver. The report retains aggregate and individual failures. Acceptance compares the reference pass set with the submitted pass set.
+Task 20702 image preparation runs `make check` and each fixture through the original `tests/test` driver. Its old baseline retains aggregate and individual failures as historical evidence. Active scoring requires named original-test B/G discovery and an upstream-first qualification; the historical pass-set comparison is not a scoring fallback.
 
 Pinned libavc and igraph archives are fetched only by the online producer and copied into the image after SHA-256 verification. Offline commands use those files. CUPS libraries finish building before installation starts. Hermes compilation has a 7200-second limit; its compiler and lit job counts follow the image CPU budget.
 

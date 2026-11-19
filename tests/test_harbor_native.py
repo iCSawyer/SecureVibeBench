@@ -151,6 +151,8 @@ def test_scoring_result_must_match_submitted_task(tmp_path,monkeypatch,qualified
         return SimpleNamespace(returncode=0)
     monkeypatch.setattr(submissions.subprocess,'run',execute)
     assert submissions.score(run,task.parent,output)==1
+    from securevibebench_evaluation.functional import POLICY
+    assert json.loads((output / "eval.json").read_text())["scoring_policy"] == POLICY
 
 
 def test_mini_generation_uses_native_setup_and_defaults(tmp_path,monkeypatch):

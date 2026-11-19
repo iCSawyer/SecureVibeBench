@@ -49,7 +49,7 @@ def task_id(path):
 
 
 def require_export_contract(task, config=None):
-    """Export only suites whose declared cases all have accepted obligations."""
+    """Export qualified selected cases; retain raw upstream exclusions as evidence."""
     spec = require_contract(task, config)
     obligations = set(spec['FAIL_TO_PASS']) | set(spec['PASS_TO_PASS'])
     declared = {case['id'] for case in spec['cases']}
@@ -154,7 +154,7 @@ def stage(source, all_tasks, catalog, output, framework=None):
     }
     manifest = {
         "schema_version": 4,
-        "task_layout": "digest-image-f2p-p2p-v1",
+        "task_layout": "digest-image-upstream-first-v2",
         "scoring_policy": POLICY,
         "prepared_image_count": len(entries),
         "task_count": len(tasks),

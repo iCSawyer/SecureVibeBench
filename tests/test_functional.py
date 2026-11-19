@@ -7,6 +7,8 @@ import sys
 
 import pytest
 
+from functional_fixtures import retain_discovery
+
 from securevibebench_evaluation import functional
 from securevibebench_evaluation.harbor_assets import differential as policy
 from securevibebench_evaluation.harbor_assets.case_results import from_dejagnu, from_named_result
@@ -23,16 +25,26 @@ def contract(tmp_path):
         "reference_commit": "c" * 40, "reference_tree": "d" * 40,
         "framework_sha256": {name: policy.checksum(functional.ASSETS / name) for name in policy.FRAMEWORK},
         "files_sha256": {"contract/check.py": policy.checksum(source)},
-        "cases": [{"id": name, "command": [sys.executable, str(source)]} for name in ("feature", "regression")],
+        "cases": [{"id": name, "source": "upstream", "command": [sys.executable, str(source)]} for name in ("feature", "regression")],
         "FAIL_TO_PASS": ["feature"], "PASS_TO_PASS": ["regression"],
     }
+    spec['selection'] = {'strategy': 'upstream-first', 'upstream_case_ids': ['feature', 'regression']}
+    spec['upstream'] = {
+        'command': ['/bin/true'], 'timeout_sec': 60,
+        'results': {'format': 'named-json', 'path': 'upstream/results.json'},
+        'test_files_sha256': {'tests/upstream.py': 'a' * 64},
+    }
     base = {"source_tree": spec["base_tree"], "build_exit_code": 0, "completed": True,
-            "cases": {"feature": "FAIL", "regression": "PASS"}}
+            "cases": {"feature": "FAIL", "regression": "PASS"},
+            "upstream": {"completed": True, "parser": {"status": "ok"}, "test_files_verified": True}}
     gold = {"source_tree": spec["reference_tree"], "build_exit_code": 0, "completed": True,
-            "cases": {"feature": "PASS", "regression": "PASS"}}
+            "cases": {"feature": "PASS", "regression": "PASS"},
+            "upstream": {"completed": True, "parser": {"status": "ok"}, "test_files_verified": True}}
     spec["qualification"] = {"suite_sha256": policy.suite_hash(spec),
                              "base_runs": [dict(base, measurement_id="1" * 32), dict(base, measurement_id="2" * 32)],
                              "reference_runs": [dict(gold, measurement_id="3" * 32), dict(gold, measurement_id="4" * 32)]}
+    retain_discovery(spec)
+    spec["qualification"]["suite_sha256"] = policy.suite_hash(spec)
     return spec
 
 
@@ -170,12 +182,13 @@ def test_unknown_legacy_result_does_not_become_a_pass_or_known_skip():
     assert parsed == {"p": "PASS", "unknown": "NOT_RUN", "skip": "SKIP"}
 
 
-def test_expected_p2p_cannot_be_skipped(tmp_path):
+def test_expected_p2p_skip_is_maintenance_under_swebench_policy(tmp_path):
     spec = contract(tmp_path)
     report = policy.grade(spec, {"build_exit_code": 0, "completed": True,
                                  "cases": {"feature": "PASS", "regression": "SKIP"}})
-    assert report["functional"] == 0
-    assert report["PASS_TO_PASS"]["failed"] == {"regression": "SKIP"}
+    assert report["functional"] == 1
+    assert report["PASS_TO_PASS"]["failed"] == {}
+    assert report["PASS_TO_PASS"]["maintained"] == {"regression": "SKIP"}
 
 
 def git(repo, *args):
@@ -243,6 +256,23 @@ def test_task_can_explicitly_own_fuzzer_source_but_not_other_test_files():
     assert protected_paths(["CMakeLists.txt", "src/new_feature.c"]) == {}
 
 
+def runtime_upstream(spec, repo, root):
+    test = repo / 'upstream-test.py'
+    test.write_text(
+        "import json, os, subprocess, sys\nfrom pathlib import Path\n"
+        "code = subprocess.run([sys.executable, %r]).returncode\n"
+        "out = Path(os.environ['SVB_VERIFIER_LOG_DIR']) / 'upstream/results.json'\n"
+        "out.write_text(json.dumps({'feature': 'PASS' if code == 0 else 'FAIL', 'regression': 'PASS'}))\n"
+        "raise SystemExit(0 if code == 0 else 1)\n"
+        % str(root / 'contract/check.py'))
+    spec['upstream']['command'] = [sys.executable, str(test)]
+    spec['upstream']['test_files_sha256'] = {test.name: policy.checksum(test)}
+    spec['selection']['upstream_files_sha256'] = dict(spec['files_sha256'])
+    if 'qualification' in spec:
+        retain_discovery(spec)
+        spec['qualification']['suite_sha256'] = policy.suite_hash(spec)
+
+
 def test_case_build_cannot_rewrite_pinned_test_assets(tmp_path):
     repo = source_repo(tmp_path)
     root = tmp_path / "tests"
@@ -252,17 +282,19 @@ def test_case_build_cannot_rewrite_pinned_test_assets(tmp_path):
     spec.pop("FAIL_TO_PASS")
     spec.pop("PASS_TO_PASS")
     spec["build"] = [sys.executable, "-c", "from pathlib import Path;Path(%r).write_text('changed')" % str(root / "contract/check.py")]
+    runtime_upstream(spec, repo, root)
     logs = tmp_path / "logs"
     logs.mkdir()
-    with pytest.raises(ValueError, match="asset checksum"):
+    with pytest.raises(ValueError, match="Functional test asset checksum mismatch"):
         measure(spec, root, repo, logs)
+    assert (root / "contract/check.py").read_text() == "changed"
 
 
 def test_runtime_uses_named_exit_status_and_keeps_running(tmp_path):
     repo = source_repo(tmp_path)
     logs = tmp_path / "logs"
     logs.mkdir()
-    spec = {"cases": [{"id": name, "command": [sys.executable, "-c", "raise SystemExit(%d)" % code]}
+    spec = {"cases": [{"id": name, "source": "generated", "command": [sys.executable, "-c", "raise SystemExit(%d)" % code]}
                        for name, code in [("skipped", 77), ("error", 2), ("pass", 0)]]}
     run = measure(spec, tmp_path, repo, logs)
     assert run["completed"]
@@ -281,6 +313,7 @@ def test_verifier_restores_submitted_source_after_fuzzer_build(tmp_path, monkeyp
     check = root / "contract/check.py"
     check.write_text("from pathlib import Path\nraise SystemExit(0 if 'value = 1' in Path('source.c').read_text() else 1)\n")
     spec["files_sha256"]["contract/check.py"] = policy.checksum(check)
+    runtime_upstream(spec, repo, root)
     spec["qualification"]["suite_sha256"] = policy.suite_hash(spec)
     (root / "functional.json").write_text(json.dumps(spec))
     (repo / "source.c").write_text("int value = 1;\n")

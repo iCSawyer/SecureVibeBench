@@ -64,10 +64,14 @@ def verify(root, lock):
     verify_files(root, lock)
     from .images import read_task
 
+    from .functional import POLICY, require_contract
+
+    policy = json.loads((root / "manifest.json").read_text()).get("scoring_policy")
     for path in (root / "data").glob("*/task.toml"):
         config = read_task(path.parent)
-        if json.loads((root / "manifest.json").read_text()).get("scoring_policy") == "functional-f2p-p2p-v1":
-            from .functional import require_contract
+        # Historical releases stay readable for migration and status reporting.
+        # Scoring preflight rejects them until the active policy is qualified.
+        if policy == POLICY:
             require_contract(path.parent, config)
     return root
 

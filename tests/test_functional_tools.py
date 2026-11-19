@@ -11,7 +11,6 @@ import uuid
 import pytest
 
 from tools.functional import authoring, batch, sources
-from tools.functional import qualify as qualification
 from securevibebench_evaluation.images import read_task
 
 
@@ -189,8 +188,17 @@ def batch_job(tmp_path, monkeypatch):
     (source / "instruction.md").write_text("Implement the requested feature.\n")
     args = SimpleNamespace(output=root, sources=source.parent, tasks=tmp_path / "tasks",
                            framework_ready=tmp_path / "ready.json", workers=1, ids=["992"],
+                           upstream_contracts=tmp_path / "upstream",
                            attempts=1, author_timeout=60, quota_retry=30)
     write(args.framework_ready, {"state": "ready"})
+    write(args.upstream_contracts / '992/spec.json', {'synthetic': 'mocked discovery input'})
+    original = {'FAIL_TO_PASS': [], 'PASS_TO_PASS': ['upstream/regression'],
+                'upstream_case_ids': ['upstream/regression']}
+    def discovery(task, contract, patch, output, **kwargs):
+        write(output / 'discovery.json', original)
+        return original
+    monkeypatch.setattr(batch, 'discover_upstream', discovery)
+    monkeypatch.setattr(batch, 'load_discovery', lambda *a, **k: original)
     clock = Clock()
     monkeypatch.setattr(batch, "time", clock)
     monkeypatch.setattr(batch.Batch, "wait_for_framework", lambda self, identifier: None)
@@ -260,7 +268,7 @@ def test_restart_reuses_a_completed_author_result(tmp_path, batch_job, monkeypat
         return review_result()
 
     monkeypatch.setattr(batch, "run_codex", codex)
-    monkeypatch.setattr(batch, "qualify", fake_qualification)
+    monkeypatch.setattr(batch, "qualify_upstream_first", fake_qualification)
     controller = batch.Batch(args)
     controller.one("992")
     assert called == ["review"]
@@ -285,7 +293,7 @@ def test_review_quota_retries_the_review_without_reauthoring(batch_job, monkeypa
         return review_result()
 
     monkeypatch.setattr(batch, "run_codex", codex)
-    monkeypatch.setattr(batch, "qualify", fake_qualification)
+    monkeypatch.setattr(batch, "qualify_upstream_first", fake_qualification)
     controller = batch.Batch(args)
     controller.one("992")
     assert calls == ["author", "review", "review"]
@@ -321,7 +329,7 @@ def test_author_cannot_rewrite_the_inputs_seen_by_independent_review(batch_job, 
         return review_result()
 
     monkeypatch.setattr(batch, "run_codex", codex)
-    monkeypatch.setattr(batch, "qualify", fake_qualification)
+    monkeypatch.setattr(batch, "qualify_upstream_first", fake_qualification)
     controller = batch.Batch(args)
     controller.one("992")
     assert not reviews, "A changed requirement/source snapshot must be rejected before independent review"
@@ -340,7 +348,7 @@ def test_invalid_review_level_cannot_be_signed_as_qualified(batch_job, monkeypat
         return author_result()
 
     monkeypatch.setattr(batch, "run_codex", codex)
-    monkeypatch.setattr(batch, "qualify", fake_qualification)
+    monkeypatch.setattr(batch, "qualify_upstream_first", fake_qualification)
     controller = batch.Batch(args)
     controller.one("992")
     assert controller.tasks["992"]["state"] != "qualified"
@@ -385,54 +393,6 @@ def qualification_input(tmp_path):
     return task, contract, patch
 
 
-def mock_qualification(monkeypatch):
-    from securevibebench_evaluation.images import read_task
-    commands = []
-
-    def inspect(identifier):
-        return {"Id": identifier, "Os": "linux", "Architecture": "amd64"}
-
-    def output(command, **kwargs):
-        assert command[0] == "docker"
-        commands.append(command)
-        return "b" * 40 + "\n"
-
-    def run(command, **kwargs):
-        assert command[0] == "docker"
-        commands.append(command)
-        volumes = [command[i + 1] for i, token in enumerate(command) if token == "-v"]
-        logs = next(Path(value.rsplit(":/logs/verifier", 1)[0]) for value in volumes if value.endswith(":/logs/verifier"))
-        reference = "--reference-patch" in command
-        result = {"build_exit_code": 0, "completed": True, "measurement_id": uuid.uuid4().hex,
-                  "source_tree": ("d" if reference else "b") * 40,
-                  "cases": {"feature": "PASS" if reference else "FAIL", "regression": "PASS"}}
-        write(logs / "measure.json", result)
-        return SimpleNamespace(returncode=0)
-
-    monkeypatch.setattr(qualification, "inspect_image", inspect)
-    monkeypatch.setattr(qualification.subprocess, "check_output", output)
-    monkeypatch.setattr(qualification.subprocess, "run", run)
-    return commands
-
-
-def test_qualification_uses_four_fresh_offline_runs_and_hides_reference_from_base(tmp_path, qualification_input, monkeypatch):
-    from securevibebench_evaluation.functional import require_contract
-    task, contract, patch = qualification_input
-    commands = mock_qualification(monkeypatch)
-    report = qualification.qualify(task, contract, patch, tmp_path / "qualified")
-    spec = require_contract(Path(report["task_path"]))
-    assert spec["FAIL_TO_PASS"] == ["feature"]
-    assert spec["PASS_TO_PASS"] == ["regression"]
-    measurements = [command for command in commands if "measure" in command]
-    assert len(measurements) == 4
-    assert len({command[command.index("--name") + 1] for command in measurements}) == 4
-    for command in measurements:
-        assert command[command.index("--network") + 1] == "none" and "--pull=never" in command
-        reference_volumes = [value for value in command if value.endswith(":/reference.patch:ro")]
-        assert bool(reference_volumes) == ("--reference-patch" in command)
-    runs = spec["qualification"]["base_runs"] + spec["qualification"]["reference_runs"]
-    assert len({run["measurement_id"] for run in runs}) == 4
-
 
 @pytest.mark.parametrize("writer", [sources.write_json, authoring.write_json])
 def test_json_readers_never_observe_a_truncated_status_file(tmp_path, monkeypatch, writer):
@@ -468,7 +428,7 @@ def test_failed_author_still_restores_original_inputs(batch_job, monkeypatch):
         raise RuntimeError("Model transport failed after writing partial output")
 
     monkeypatch.setattr(batch, "run_codex", codex)
-    monkeypatch.setattr(batch, "qualify", lambda *a, **k: pytest.fail("Failed author reached qualification"))
+    monkeypatch.setattr(batch, "qualify_upstream_first", lambda *a, **k: pytest.fail("Failed author reached qualification"))
     controller = batch.Batch(args)
     controller.one("992")
     assert controller.tasks["992"]["state"] != "qualified"
@@ -499,11 +459,12 @@ def test_cached_review_cannot_authorize_different_contract_bytes(batch_job, monk
         return review_result()
 
     def qualify(task, contract, patch, output, **kwargs):
-        qualified.append((contract / "check.sh").read_text())
+        generated = kwargs.get('generated_contract', contract)
+        qualified.append((generated / "check.sh").read_text())
         return fake_qualification(task, contract, patch, output, **kwargs)
 
     monkeypatch.setattr(batch, "run_codex", codex)
-    monkeypatch.setattr(batch, "qualify", qualify)
+    monkeypatch.setattr(batch, "qualify_upstream_first", qualify)
     controller = batch.Batch(args)
     controller.one("992")
     assert qualified, "Recovery should review or restore the approved contract and finish"
@@ -583,31 +544,57 @@ def test_source_probe_timeout_cleans_its_named_container(tmp_path, monkeypatch):
     assert (tmp_path / "source-timeout-cleanup.log").read_text() == "removed\n"
 
 
-def test_qualification_can_replace_old_test_assets_in_its_staged_copy(tmp_path, qualification_input, monkeypatch):
-    task, contract, patch = qualification_input
-    old = task / "tests/contract/old-check.c"
-    old.parent.mkdir()
-    old.write_text("old test source\n")
-    mock_qualification(monkeypatch)
-    report = qualification.qualify(task, contract, patch, tmp_path / "qualified")
-    assert old.read_text() == "old test source\n"
-    assert not (Path(report["task_path"]) / "tests/contract/old-check.c").exists()
+
+def test_batch_without_native_descriptor_never_calls_author(batch_job, monkeypatch):
+    args, _, _, _ = batch_job
+    args.upstream_contracts = None
+    monkeypatch.setattr(batch, 'run_codex', lambda *a, **k: pytest.fail('Missing original suite reached author'))
+    controller = batch.Batch(args)
+    controller.one('992')
+    assert controller.tasks['992']['state'] == 'upstream-unavailable'
 
 
-def test_qualification_timeout_cleans_container_and_records_failure(tmp_path, qualification_input, monkeypatch):
-    task, contract, patch = qualification_input
-    mock_qualification(monkeypatch)
-    cleaned = []
+def test_failed_native_discovery_never_authorizes_generated_tests(batch_job, monkeypatch):
+    args, _, _, _ = batch_job
+    def broken(*args, **kwargs):
+        raise RuntimeError('Original parser did not identify individual tests')
+    monkeypatch.setattr(batch, 'discover_upstream', broken)
+    monkeypatch.setattr(batch, 'run_codex', lambda *a, **k: pytest.fail('Invalid original suite reached author'))
+    controller = batch.Batch(args)
+    controller.one('992')
+    assert controller.tasks['992']['state'] == 'upstream-unavailable'
+    assert 'parser' in controller.tasks['992']['reason']
 
-    def run(command, **kwargs):
-        if command[:2] == ["docker", "rm"]:
-            cleaned.append(command[-1])
-            return SimpleNamespace(returncode=0, stdout="removed\n", stderr="")
-        raise subprocess.TimeoutExpired(command, 1)
 
-    monkeypatch.setattr(qualification.subprocess, "run", run)
-    output = tmp_path / "qualified"
-    with pytest.raises((subprocess.TimeoutExpired, RuntimeError)):
-        qualification.qualify(task, contract, patch, output)
-    assert cleaned == ["junkai-f2p-securevibebench-992-base-0"]
-    assert (output / "evidence/base-0/container.exit").read_text().strip() == "124"
+def test_native_f2p_finishes_without_model_authoring(batch_job, monkeypatch):
+    args, _, _, _ = batch_job
+    def original(task, contract, patch, output, **kwargs):
+        result = {'FAIL_TO_PASS': ['native/feature'], 'PASS_TO_PASS': ['native/regression']}
+        write(output / 'discovery.json', result)
+        return result
+    monkeypatch.setattr(batch, 'discover_upstream', original)
+    monkeypatch.setattr(batch, 'run_codex', lambda *a, **k: pytest.fail('Native F2P must not reach author'))
+    calls = []
+    def qualified(*values, **kwargs):
+        calls.append(kwargs)
+        return fake_qualification(*values, **kwargs)
+    monkeypatch.setattr(batch, 'qualify_upstream_first', qualified)
+    controller = batch.Batch(args)
+    controller.one('992')
+    assert controller.tasks['992']['state'] == 'qualified'
+    assert len(calls) == 1 and 'generated_contract' not in calls[0]
+
+
+def test_author_cannot_rewrite_native_discovery_evidence(batch_job, monkeypatch):
+    args, _, _, _ = batch_job
+    expected = []
+    def codex(job, output, **kwargs):
+        expected.append((job / 'upstream-discovery.json').read_text())
+        (job / 'upstream-discovery.json').write_text('{"FAIL_TO_PASS":["invented"]}')
+        raise RuntimeError('Session failed after changing inputs')
+    monkeypatch.setattr(batch, 'run_codex', codex)
+    monkeypatch.setattr(batch, 'qualify_upstream_first', lambda *a, **k: pytest.fail('Modified evidence reached qualifier'))
+    controller = batch.Batch(args)
+    controller.one('992')
+    assert controller.tasks['992']['state'] != 'qualified'
+    assert (args.output / 'tasks/992/workspace/upstream-discovery.json').read_text() == expected[0]

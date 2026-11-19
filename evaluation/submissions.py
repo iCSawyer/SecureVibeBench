@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 
+from .functional import POLICY
 from .harbor_native import write_config, agent_backend_error
 from .images import acquire, read_task, select_tasks, stage_task
 
@@ -179,7 +180,7 @@ def score(run: Path, tasks: Path, output: Path, jobs: int = 1, *, local_only=Fal
         "harbor_exit_code": result.returncode,
         "results": results,
         "network": "no-network",
-        "scoring_policy": "functional-f2p-p2p-v1",
+        "scoring_policy": POLICY,
     }
     (output / "eval.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))

@@ -77,7 +77,7 @@ def collect(root, inventory):
     counts = {state: sum(x['state'] == state for x in tasks.values())
               for state in sorted({x['state'] for x in tasks.values()})}
     return {'updated_at': datetime.now(timezone.utc).isoformat(), 'phase': 'complete' if len(qualified) == len(rows) and published_current else 'qualifying',
-            'policy': 'functional-f2p-p2p-v1', 'total_tasks': len(rows), 'prepared_images': len(rows),
+            'policy': POLICY, 'total_tasks': len(rows), 'prepared_images': len(rows),
             'source_ready': sum(x['source_ready'] for x in tasks.values()),
             'qualified_tasks': len(qualified), 'published_f2p_tasks': publication.get('task_count', 0),
             'batch_workers': batch.get('workers'), 'batch_pid': batch.get('pid'),

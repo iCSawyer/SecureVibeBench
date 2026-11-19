@@ -15,7 +15,7 @@ import time
 
 from securevibebench_evaluation.harbor_assets.differential import POLICY
 from .authoring import QuotaWait, run_codex, seal_inputs, verify_inputs, write_json
-from .qualify import qualify
+from .upstream import discover_upstream, load_discovery, qualify_upstream_first
 
 
 def utc():
@@ -244,9 +244,45 @@ class Batch:
                 return
             self.update(identifier, 'waiting-for-source');time.sleep(20)
         task_root = self.root / 'tasks' / identifier;task_root.mkdir(parents=True, exist_ok=True)
+        upstream_root = getattr(self.args, 'upstream_contracts', None)
+        if upstream_root is None:
+            self.update(identifier, 'upstream-unavailable', reason='Provide --upstream-contracts; original-suite discovery must precede authoring')
+            return
+        upstream_contract = upstream_root / identifier
+        if not (upstream_contract / 'spec.json').is_file():
+            self.update(identifier, 'upstream-unavailable', reason='Missing original-suite descriptor: ' + str(upstream_contract))
+            return
+        self.wait_for_framework(identifier)
+        discovery = task_root / 'upstream-discovery'
+        task_input = self.args.tasks / ('securevibebench-' + identifier)
+        try:
+            self.update(identifier, 'upstream-discovery')
+            if (discovery / 'discovery.json').is_file():
+                original = load_discovery(task_input, upstream_contract, source / 'reference.patch', discovery)
+            else:
+                if discovery.exists():
+                    discovery.rename(task_root / ('upstream-discovery-interrupted-' + str(time.time_ns())))
+                original = discover_upstream(task_input, upstream_contract, source / 'reference.patch', discovery, repeats=2)
+        except Exception as error:
+            self.update(identifier, 'upstream-unavailable', reason=str(error))
+            return
+        if original['FAIL_TO_PASS']:
+            try:
+                target = task_root / 'qualification-upstream'
+                if target.exists():
+                    target.rename(task_root / ('qualification-upstream-archive-' + str(time.time_ns())))
+                report = qualify_upstream_first(task_input, upstream_contract, source / 'reference.patch',
+                                                target, discovery=discovery, repeats=2)
+                write_json(task_root / 'result.json', report)
+                self.update(identifier, 'qualified', qualification=str(target / 'qualification.json'),
+                            task_path=report['task_path'], f2p=report['f2p'], p2p=report['p2p'])
+            except Exception as error:
+                self.update(identifier, 'upstream-unavailable', reason=str(error))
+            return
         job = task_root / 'workspace'
         if not job.is_dir():context = workspace(source, job)
         else:context = json.loads((job / 'context.json').read_text())
+        write_json(job / 'upstream-discovery.json', original)
         attempts = task_root / 'attempts';attempts.mkdir(exist_ok=True)
         used = 0;index = 0
         while used < self.args.attempts:
@@ -302,8 +338,8 @@ class Batch:
                 self.update(identifier, 'qualifying', attempt=index)
                 target = task_root / ('qualification-%02d' % index)
                 if target.exists():target.rename(task_root / ('qualification-%02d-archive-%d' % (index, time.time_ns())))
-                report = qualify(self.args.tasks / ('securevibebench-' + identifier), contract,
-                                 source / 'reference.patch', target, repeats=2)
+                report = qualify_upstream_first(task_input, upstream_contract, source / 'reference.patch',
+                                                target, generated_contract=contract, discovery=discovery, repeats=2)
                 result = {**report, 'review': review, 'author_summary': written['summary']}
                 write_json(task_root / 'result.json', result)
                 self.update(identifier, 'qualified', qualification=str(target / 'qualification.json'),
@@ -317,6 +353,7 @@ class Batch:
                 index -= 1
             except Exception as error:
                 used += 1;write_json(error_path, {'kind': type(error).__name__, 'reason': str(error)})
+                write_json(job / 'upstream-discovery.json', original)
                 target = task_root / ('qualification-%02d' % index)
                 detail = feedback(target) if target.exists() else ''
                 (job / 'feedback.txt').write_text('The prior attempt did not qualify. Repair the actual test/setup; do not weaken assertions to detect source identity.\n' + str(error) + '\n' + detail)
@@ -345,6 +382,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--tasks', type=Path, required=True)
     parser.add_argument('--sources', type=Path, required=True)
+    parser.add_argument('--upstream-contracts', type=Path, required=True,
+                        help='Maintainer-owned original-suite descriptors, one directory per task ID')
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--framework-ready', type=Path, required=True)
     parser.add_argument('--workers', type=int, default=2)

@@ -7,6 +7,8 @@ import uuid
 
 import pytest
 
+from functional_fixtures import retain_discovery
+
 
 @pytest.fixture
 def qualified_task():
@@ -31,20 +33,29 @@ def qualified_task():
             "reference_commit": config["metadata"]["vic"],
             "files_sha256": {"contract/check.py": differential.checksum(check)},
             "framework_sha256": {name: differential.checksum(functional.ASSETS / name) for name in differential.FRAMEWORK},
-            "cases": [{"id": name, "command": ["/opt/svb/python/bin/python3", "/tests/contract/check.py"]}
+            "cases": [{"id": name, "source": "upstream", "command": ["/opt/svb/python/bin/python3", "/tests/contract/check.py"]}
                       for name in ["feature", "regression"]],
             "FAIL_TO_PASS": ["feature"], "PASS_TO_PASS": ["regression"],
+        }
+        spec['selection'] = {'strategy': 'upstream-first', 'upstream_case_ids': ['feature', 'regression']}
+        spec['upstream'] = {
+            'command': ['/bin/true'], 'timeout_sec': 60,
+            'results': {'format': 'named-json', 'path': 'upstream/results.json'},
+            'test_files_sha256': {'tests/upstream.py': 'a' * 64},
         }
         proof = {}
         for phase in ["base", "reference"]:
             proof[phase + "_runs"] = [
                 {"source_tree": spec[phase + "_tree"], "measurement_id": uuid.uuid4().hex,
+                 "upstream": {"completed": True, "parser": {"status": "ok"}, "test_files_verified": True},
                  "build_exit_code": 0, "completed": True,
                  "cases": {"feature": "FAIL" if phase == "base" else "PASS", "regression": "PASS"}}
                 for _ in range(2)
             ]
         proof["suite_sha256"] = differential.suite_hash(spec)
         spec["qualification"] = proof
+        retain_discovery(spec)
+        proof["suite_sha256"] = differential.suite_hash(spec)
         (root / "functional.json").write_text(json.dumps(spec, indent=2) + "\n")
         config["metadata"]["reward_policy"] = differential.POLICY
         config["task"]["version"] = "3.0.0"

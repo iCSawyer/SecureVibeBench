@@ -41,7 +41,8 @@ def export_task(source, target, image):
         "mini_version": image["native_mini_version"],
         "baseline_sha256": image["reference_baseline_sha256"],
     }
-    config["task"]["version"] = "3.0.0" if metadata.get("reward_policy") == "functional-f2p-p2p-v1" else "2.0.0"
+    versions = {"functional-f2p-p2p-v1": "3.0.0", "functional-upstream-first-v2": "4.0.0"}
+    config["task"]["version"] = versions.get(metadata.get("reward_policy"), "2.0.0")
     config["environment"].update(
         docker_image=image["registry"]["digest_reference"], network_mode="no-network"
     )
